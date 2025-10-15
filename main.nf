@@ -26,9 +26,9 @@ workflow {
 
     //single channel that contains a list with all of the output files from FASTQC and STAR logs for every sample
     multiqc_ch = FASTQC.out.zip
-    .map { sample, file -> file }
-    .mix(ALIGN.out.log)
-    .collect()
+    .map { sample, file -> file }    // extract just the zip file paths
+    .mix(ALIGN.out.log)               // combine with STAR logs
+    .collect()  
  
     MULTIQC(multiqc_ch)
 
