@@ -24,7 +24,7 @@ workflow {
     // week 2
     ALIGN(INDEX.out, align_ch)
 
-    //single channel that contains a list with all of the output files from FASTQC and STAR logs for every sample
+    single channel that contains a list with all of the output files from FASTQC and STAR logs for every sample
     multiqc_ch = FASTQC.out.zip
     .map { sample, file -> file }    // extract just the zip file paths
     .mix(ALIGN.out.log)               // combine with STAR logs

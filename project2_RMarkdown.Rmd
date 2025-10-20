@@ -1,0 +1,86 @@
+---
+title: "project2_RMarkdown"
+output: html_document
+---
+
+MultiQC Report:
+The quality of the reads is as expected with Phred scores reliably above 30. Over 95% of the reads in every sample are aligned with approximately 92% and above being uniquely mapped. All of the read 1 sequences failed in regards to their base sequence content with Thymine composition reaching 40% while Adenine remained around 20%. The read 2 sequences were similar with warnings related to their Thymine composition reaching higher than 30%, and corresponding adenine just reaching 20%. There is also a large amount of duplicate reads across all the samples; of all reads, more than 50% are non-unique sequences. Specifically, over 20% of reads for all samples have a duplication level greater than 10; approximately 5% of reads for all samples have a duplication level greater than 1,000. Only half of the samples were biased with overrepresented sequences including the read 2 sequences from control replicate 3, and experimental replicate 2, and read 1 sequences from control replicate 1, control replicate 3, experimental replicate 2, and experimental replicate 3.
+
+Load the DESeq2 Library and tidyverse
+```{r}
+library(DESeq2)
+library(tidyverse)
+```
+
+Read in counts matrix and filter:
+-- may wish to filter your counts matrix by plotting what the distribution of counts look like for your samples and choosing a reasonable strategy
+-- stragety from bioconductor: "keep only rows that have a count of at least 10 for a minimal number of samples"
+
+means: 
+control_rep3 control_rep1 control_rep2     exp_rep1     exp_rep2     exp_rep3 
+    1593.164     1314.271     1143.248     1429.107     1405.623     1410.040 
+
+```{r}
+cts <- as.matrix(read.csv("results/count_matrix.csv", row.names='gene'))
+
+#mean <- colMeans(cts)
+#boxplot(cts, use.cols = TRUE, ylim=c(0,130)) # 120000 to 350000 yaxis; 0-130 to see boxplots
+
+# keep only rows that have at least a total of 10 counts across 2 of the replicates in each group
+# ensures expression in each group and will remove low counts
+cts_filter <- cts[rowSums(cts[, 1:3] >= 10) >= 2 & rowSums(cts[, 4:6] >= 10) >= 2, ]
+cts_filter
+
+
+```
+
+Read in colData:
+```{r}
+colData <- read.csv('colData.csv')
+colData
+```
+
+Design formula:
+Because we are only interested in the differences between the control and experimental group the formula will look like: ~ condition
+
+
+DESeq Object for subsequent differential expression analysis:
+```{r}
+dds <- DESeqDataSetFromMatrix(countData = cts_filter,
+                              colData = colData,
+                              design = ~ condition)
+```
+
+Run DESeq2 and set padj threshold to < 0.05 for statistically significant and take out NA rows that were already deemed insignificant by DESeq
+```{r}
+dds <- DESeq(dds)
+res <- results(dds, contrast=c("condition","exp","control"))
+sig_res <- res[is.na(res$padj) == FALSE & res$padj < 0.05, ] 
+```
+
+res summary:
+
+out of 19679 with nonzero total read count
+adjusted p-value < 0.1
+LFC > 0 (up)       : 750, 3.8%
+LFC < 0 (down)     : 864, 4.4%
+outliers [1]       : 0, 0%
+low counts [2]     : 1145, 5.8%
+(mean count < 16)
+[1] see 'cooksCutoff' argument of ?results
+[2] see 'independentFiltering' argument of ?results
+
+Create tibble of the sig_res with the gene symbols added as new column 
+```{r}
+# read in id2name
+ids <- read_tsv('id2name.txt', col_names = c('gene', 'symbol'))
+
+# make sig_res into tibble
+sig_res_tibble <- as_tibble(sig_res, rownames='gene')
+
+# join with sig_res
+deseq2_res <- sig_res_tibble %>% left_join(ids) %>% relocate(symbol)
+deseq2_res
+```
+
+
