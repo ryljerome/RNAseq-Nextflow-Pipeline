@@ -3,84 +3,248 @@ title: "project2_RMarkdown"
 output: html_document
 ---
 
-MultiQC Report:
-The quality of the reads is as expected with Phred scores reliably above 30. Over 95% of the reads in every sample are aligned with approximately 92% and above being uniquely mapped. All of the read 1 sequences failed in regards to their base sequence content with Thymine composition reaching 40% while Adenine remained around 20%. The read 2 sequences were similar with warnings related to their Thymine composition reaching higher than 30%, and corresponding adenine just reaching 20%. There is also a large amount of duplicate reads across all the samples; of all reads, more than 50% are non-unique sequences. Specifically, over 20% of reads for all samples have a duplication level greater than 10; approximately 5% of reads for all samples have a duplication level greater than 1,000. Only half of the samples were biased with overrepresented sequences including the read 2 sequences from control replicate 3, and experimental replicate 2, and read 1 sequences from control replicate 1, control replicate 3, experimental replicate 2, and experimental replicate 3.
+Type 1 diabetes is an autoimmune disease where the affected are unable to produce the amount of insulin needed to maintain blood sugar levels. This is due to the characteristic destruction of pancreatic β-cells that typically produce the body's insulin. One of the genes known to be associated with T1D is tyrosine kinase 2, TYK2, a Janus kinase encoding gene. Janus kinases play roles in intracellular signaling, particularly signaling mediated by type-I interferons, leading to the upregulation of MHC Class I antigen presenters that end up targeting β-cells. It is beneficial to learn more about the role of T1D-associated TYK2 in pancreatic development and function so effective therapeutic treatments can be developed. To do this, gene expression in differentiating human pancreatic stem cell islets were studied using bulk RNAseq and single-cell RNAseq. Bulk RNAseq helped researchers identifity candidate genes related to pancreatic development at different stages, as seen in TYK2. Researchers were also able to compare the wild type stem cells to the TYK2 knockout stem cells to compare how the gene's expression differs. By later utilizing single-cell RNAseq, the impact of the knockout could be observed in specific pancreatic cell subtypes, or throughout the development of the stem cell islets. 
 
-Load the DESeq2 Library and tidyverse
-```{r}
+
+Methods:
+A subset of RNASeq data gathered in the paper "The type 1 diabetes gene TYK2 regulates β-cell development and its responses to interferon-α" was used in this RNAseq and differential expression analysis. The genome used for alignment was the human GRCh38 genome. There were 6 samples in total in this analysis, 3 replicates from a control group and 3 from an experimental group.
+
+First, a quality control test, using FastQC v0.12.1(1), was conducted on the reads for each sample using default parameters. Simultaneously, the genome was indexed using Star v2.7.11b (2) with defualt parameters in preparation for the alignment. The same package was used for the subsequent alignment of the reads to the reference genome, also with default parameters. The alignment results were also underwent quality control with the results being visualized using MultiQC v1.31 (3), with default parameters, that generates an HTML report. The FastQC analysis was also combined into this report for easy visualization of the reads quality.
+
+In order to quantify the gene expression per sample condition for the differential expression analysis, the amount of alignments falling on an exon, or gene, were counted using Verse v1.0.5 (4) at its default parameters. These results were concatenated into a counts matrix using Pandas in Python. 
+
+The rest of the analysis occurs in R, starting with performing the differential expression analysis using DESeq2 v1.44.0 (5) with a design formula testing for differences between control and experimental groups. A consistent threshold for significance was padj < 0.05, and log2foldchange < -0.58 for downregulation, and log2foldchange > 0.58 for upregulation. Further, the output genes from DESeq2 were analyzed online using ENRICHR (6) for pathway enrichment. A GSEA analysis was also conducted with fgsea v1.32.4 and its default parameters for comparison to ENRICHR and original paper's pathway analysis.
+
+Plots were made using R's ggplot2 v3.5.1 package (7).
+
+Quality Control:
+The reads in this experiemnt were of high quality as determined by their high alignment rate, expected GC content of approximately 50%, and mean quality scores above 30. A large depth was covered by the reads with each sample having between 84.5M to 118.9M, showing the significance of the high alignment rate. The quality control tool FastQC reports warnings and failures across samples with regards to the base content per sequence, duplication levels, and overrepresented sequences. In each sample, the base content is only biased in the beginning of the sequence, as usual when looking at sequencing data. The high duplication levels and six detected overrepresented sequences can be justified by the high depth of the reads considering each sample had nearly 100M reads; additionally, overrepresented sequences were calculated to make up less than 0.1% of total reads. No adapter contamination was present. 
+
+The experiment was of high quality as main quality control metrics exceeded expectations, notably the alignment rate, and each sample was covered by nearly 100M reads. The percentage of duplication and failure of this metric is overall misleading given the full context of the report; when there is a relatively large number of reads within the experiment, it is expected to see potential issues such as duplicates. In this case, these are not an issue provided there was a consistenly good quality of the reads across the rest of the variables.
+
+
+
+```{r include=FALSE}
+#Load the DESeq2 Library and tidyverse
+
 library(DESeq2)
 library(tidyverse)
 ```
 
-Read in counts matrix and filter:
--- may wish to filter your counts matrix by plotting what the distribution of counts look like for your samples and choosing a reasonable strategy
--- stragety from bioconductor: "keep only rows that have a count of at least 10 for a minimal number of samples"
 
-means: 
-control_rep3 control_rep1 control_rep2     exp_rep1     exp_rep2     exp_rep3 
-    1593.164     1314.271     1143.248     1429.107     1405.623     1410.040 
-
-```{r}
+```{r include=FALSE}
 cts <- as.matrix(read.csv("results/count_matrix.csv", row.names='gene'))
+
+## Filtering counts matrix
 
 #mean <- colMeans(cts)
 #boxplot(cts, use.cols = TRUE, ylim=c(0,130)) # 120000 to 350000 yaxis; 0-130 to see boxplots
 
-# keep only rows that have at least a total of 10 counts across 2 of the replicates in each group
-# ensures expression in each group and will remove low counts
-cts_filter <- cts[rowSums(cts[, 1:3] >= 10) >= 2 & rowSums(cts[, 4:6] >= 10) >= 2, ]
-cts_filter
-
-
 ```
 
-Read in colData:
-```{r}
+```{r include=FALSE}
+# Read in colData:
+
 colData <- read.csv('colData.csv')
 colData
 ```
 
-Design formula:
-Because we are only interested in the differences between the control and experimental group the formula will look like: ~ condition
+```{r include=FALSE}
 
+# Performing differential expression analysis
+# DESeq Object for subsequent differential expression analysis:
 
-DESeq Object for subsequent differential expression analysis:
-```{r}
-dds <- DESeqDataSetFromMatrix(countData = cts_filter,
-                              colData = colData,
-                              design = ~ condition)
+dds_unfiltered <- DESeqDataSetFromMatrix(countData = cts, 
+                                         colData = colData,
+                                         design = ~ condition)
+
 ```
 
-Run DESeq2 and set padj threshold to < 0.05 for statistically significant and take out NA rows that were already deemed insignificant by DESeq
-```{r}
-dds <- DESeq(dds)
+
+```{r include=FALSE}
+# pre-filtering
+smallestGroupSize <- 3
+keep <- rowSums(counts(dds_unfiltered) >= 10) >= smallestGroupSize
+dds_filtered <- dds_unfiltered[keep,]
+
+# run deseq2
+dds <- DESeq(dds_filtered)
 res <- results(dds, contrast=c("condition","exp","control"))
-sig_res <- res[is.na(res$padj) == FALSE & res$padj < 0.05, ] 
+head(res)
 ```
 
-res summary:
+The counts matrix was filtered to only keep the genes that had 10 or more reads in three or more of the samples. This was done to remove the genes that had low reads and would therefore likely only be noise within the analysis.Three or more samples were chosen because this is the amount of samples that make up each group: control vs experimental. Before filtering, there were 63,241 genes, and afterwards there were 20,579. Changes the filtering caused in the counts distribution of the reads can be see in the boxplots.
 
-out of 19679 with nonzero total read count
-adjusted p-value < 0.1
-LFC > 0 (up)       : 750, 3.8%
-LFC < 0 (down)     : 864, 4.4%
-outliers [1]       : 0, 0%
-low counts [2]     : 1145, 5.8%
-(mean count < 16)
-[1] see 'cooksCutoff' argument of ?results
-[2] see 'independentFiltering' argument of ?results
+```{r echo=FALSE}
+cts_long <- as.data.frame(counts(dds_unfiltered)) %>% pivot_longer(everything(), names_to = "sample", values_to = "count")
 
-Create tibble of the sig_res with the gene symbols added as new column 
-```{r}
+ggplot(data = cts_long, aes(x = sample, y = log10(count), fill = sample)) + scale_fill_manual(values = c("control_rep1" = "darkolivegreen3", "control_rep2" = "darksalmon", "control_rep3" = "orchid4", "exp_rep1" = "darkslategray3", "exp_rep2" = "burlywood", "exp_rep3" = "lightpink")) + geom_violin() + scale_y_log10() + labs(title="Counts Distribution Before Filtering ", x="Sample", y="log10(Count)") + geom_boxplot(width = 0.05, fill = "white")
+```
+
+```{r echo=FALSE}
+cts_filtered_long <- as.data.frame(counts(dds_filtered)) %>%
+pivot_longer(everything(), names_to = "sample", values_to = "count")
+
+ggplot(data = cts_filtered_long, aes(x = sample, y = log10(count), fill = sample)) + scale_fill_manual(values = c("control_rep1" = "darkolivegreen3", "control_rep2" = "darksalmon", "control_rep3" = "orchid4", "exp_rep1" = "darkslategray3", "exp_rep2" = "burlywood", "exp_rep3" = "lightpink")) + geom_violin() + labs(title="Counts Distribution After Filtering ", x="Sample", y="log10(Count)") +geom_boxplot(width = 0.05, fill = "white")
+```
+
+```{r include=FALSE}
+#Create tibble of the sig_res with the gene symbols added as new column 
+
 # read in id2name
-ids <- read_tsv('id2name.txt', col_names = c('gene', 'symbol'))
+ids <- read_csv('results/gene_ids.txt', col_names = c('gene', 'symbol'))
 
 # make sig_res into tibble
-sig_res_tibble <- as_tibble(sig_res, rownames='gene')
+res_tibble <- as_tibble(res, rownames='gene')
 
 # join with sig_res
-deseq2_res <- sig_res_tibble %>% left_join(ids) %>% relocate(symbol)
+deseq2_res <- res_tibble %>% left_join(ids) %>% relocate(symbol)
 deseq2_res
+
+
 ```
 
+Differential Expression Analysis:
+DESeq2 was ran on the filtered DESeq2 object and the results were extracted for an ENRICHR analysis. The top 10 differentially expressed genes from DESeq2 can be seen in the table, ranked by the adjusted pvalue. These genes are a mix of upregulated genes and downregulated genes, and the top result has a reported pvalue and adjusted pvalue of 0. The following in the ranked list are similarly small with numbers raised approximately to the -190th power. The full results were filtered at a significance level of padj < 0.05, in which 1,254 genes passed the threshold. These were the genes given to ENRICHR for pathway analysis. Under reactome pathways, the 1,254 genes were found to mostly play roles in extracellular matrix organization and regulation of insulin-like growth factor transport and uptake, with a smaller amount being related to β-cell development regulation. 
+
+A GSEA analysis was then performed using the MSIGDB C2 canonical pathways dataset. This was ran on a list made from the DESeq2 results, ranked by log2 fold change. The threshold used for this analysis was padj < 0.05, for which the initial GSEA results was filtered. Some pathways shown to be enriched from the GSEA reults include pathways related to neuronal system, GPCR signaling, extracellular matrix organizaiton, and neuronal differentiation. The top ten most significantly enriched pathways is shown below. 
+
+```{r echo=FALSE}
+# first order by padj, smallest to largest then splice for smallest (min) 10 rows
+ranked_deseq2 <- deseq2_res %>% arrange(padj) %>% slice_min(padj, n = 10)
+ranked_deseq2
+```
+
+```{r include=FALSE}
+# set threshold
+sig_res <- deseq2_res %>% filter(padj < .05) %>% select(symbol)
+write.table(sig_res, file = "sig_genes.txt", col.names= F, row.names= F, quote= F)
+
+```
+
+There are a few common pathways found to be enriched in the ENRICHR and GSEA analyses including extracellular matrix organization, neuronal system, and p53 related pathways. There are many differences however, with GSEA emphasizing pathways related to GPCRs, enrichment in potassium channels and chemical synapses, as seen in the table below. The ENRICHR analysis appeared to find more relevant pathways, especially those related to beta-cell development and gene expression in progenitor cells. These ENRICHR results indicate that the experimental treatment has an affect on processes that ultimately lead to insulin production such as beta-cell development and how insulin growth factor proteins are regulated.
+
+
+```{r include=FALSE}
+## FGSEA Analysis
+
+BiocManager::install("fgsea")
+library(fgsea)
+```
+
+```{r include=FALSE}
+#should not filter by significance and your list should be every gene discovered in the experiment
+deseq2_res_ordered <- deseq2_res %>% drop_na() %>% distinct(symbol, .keep_all = TRUE) %>% arrange(desc(log2FoldChange))
+
+rank_list <- setNames(deseq2_res_ordered$log2FoldChange, deseq2_res_ordered$symbol)
+head(rank_list)
+```
+
+```{r include=FALSE}
+# read in gmt file
+pathways <- gmtPathways("c2.cp.v2025.1.Hs.symbols.gmt")
+head(pathways)
+
+```
+
+```{r include=FALSE}
+fgseaRes <- fgsea(pathways, rank_list, minSize=15, maxSize=500)
+```
+
+```{r include=FALSE}
+sig_fgseaRes <- fgseaRes %>% filter(padj < 0.05) %>% slice_min(padj, n = 10)
+
+plotEnrichment(pathways[["REACTOME_NEURONAL_SYSTEM"]], rank_list) + labs(title="REACTOME_NEURONAL_SYSTEM") 
+```
+
+
+```{r echo=FALSE}
+plotGseaTable(pathways[sig_fgseaRes$pathway], rank_list, sig_fgseaRes, gseaParam=0.5)
+
+```
+
+Counts from the DESeq2 object were normalized for downstream PCA analysis. An rlog transformation was performed for normalization due to the smaller sample size of 6. The PCA plot of the normalized counts captures a large marjority of the variance in the data at 86%. Clearly separated clusters are seen in the data; one contains all 3 of the control samples, another contains two of the experimental samples, and the last is the remaining individual experimental sample. This clustering can support how the experiment and analysis were both successful as it can be inferred that the separation between experimental and control samples is due to the conditions itself.  
+
+```{r echo=FALSE}
+## RNAseq Quality Control plots
+
+# normalize counts for figures
+norm_counts <- rlog(dds, blind=FALSE) #blind=FALSE because we will do downstream analysis such as PCA
+plotPCA(norm_counts, intgroup="condition")
+
+```
+A second round of RNAseq quality control was conducted via the use of a heatmap with sample-to-sample distances. This visual confirms what the PCA plot showed: the samples closely related are experimental group 1 with 2, and control 1 with 3 and 2. The third experimental sample, the individual isolated in the PCA plot, is seemingly closer related to the controls than the other two experimental samples. The same conclusion can be made that the conditions the samples were under is what altered the gene expression and created this clustering.
+
+```{r echo=FALSE}
+library("pheatmap")
+library(RColorBrewer)
+sampleDists <- dist(t(assay(norm_counts))) # sample to sample distances
+dist_matrix <- as.matrix(sampleDists)
+colnames(dist_matrix) <- NULL
+pheatmap(dist_matrix, clustering_distance_rows=sampleDists, clustering_distance_cols=sampleDists, color = colorRampPalette(brewer.pal(9, "YlOrRd"))(100))
+```
+Replicated Figures:
+The data from this analysis was visualized in a manner similar to the paper in which inspiration was drawn from their volcano plot and reactome enrichment. The DESeq2 results were used to create the volcano plot to show the differentially expressed genes, colored by if they were upregulated (log2foldchange > 0.58) or downregulated (log2foldchange < -0.58), and were significant at a threshold of padj < 0.05. In this chart specifically, the points labeled include the top 5 significantly upregulated and top 4 downregulated genes.
+
+This same data from the DESeq2 analysis found 439 genes that were upregulated and 697 genes what were downregulated at the threshold specified previously. This varies from the authors report of 319 upregulated genes and 412 downregulated genes. It is unclear what threshold they used on the log2FoldChange to determine significant upregulation and downregulation, but +/- 0.58 is a common threshold and the bars on their volcano plot are narrow. This could potentially explain the differences between this analysis and the analysis done in the paper.
+
+
+```{r echo=FALSE}
+## Replicate figures
+
+library(ggrepel)
+
+# Volcano plot
+# x axis is expression difference (log2FC), y axis is significance (-log10 p value)
+
+#separate data by up, down and not sig
+deseq2_res$regulation <- ifelse(deseq2_res$log2FoldChange > 0.58 & deseq2_res$padj < 0.05, "Upregulated", 
+                                ifelse(deseq2_res$log2FoldChange < -0.58 & deseq2_res$padj < 0.05, "Downregulated", 
+                                       ifelse(deseq2_res$padj == NA | deseq2_res$log2FoldChange == NA, "Not significant", "Not significant"))) 
+# Create the plot
+
+top5_up <- deseq2_res %>% filter(log2FoldChange > 0.58, pvalue < 0.05) %>% arrange(padj) %>% head(5)
+top5_down <- deseq2_res %>% filter(log2FoldChange < -0.58, pvalue < 0.05) %>% arrange(padj) %>% head(5)
+top_genes <- rbind(top5_up, top5_down) # for point labels
+
+ggplot(data=deseq2_res, aes(x=log2FoldChange, y=-log10(pvalue), color=regulation)) + geom_point() + geom_text_repel(data=top_genes, aes(label=symbol), color="black", max.overlaps=20) + scale_color_manual(values=c("Downregulated"="turquoise3",  "Upregulated"="salmon", "Not significant"="grey17")) + geom_vline(xintercept=c(-0.58, 0.58), linetype="dashed", color="gray40") + labs(x="Expression Difference (log2FC)", y="Significance (-log10 p value)") + theme_classic() 
+
+```
+The reactome enrichment plot was also replicated. To do so, the GSEA results first had to be filtered to only contain pathways identified as reactome pathways. From there, the top 4 upregulated and top 4 downregulated enriched pathways were plotted in a horizontal bar chart. The pathways included in their bar chart include extracellular matrix organization, integrin cell surface interactions, ECM proteoglycans, and signaling by RTKs for their upregulated pathways. Their downregulated pathways include regulation of beta-cell development, neuronal system, and regulation of gene expression in beta cells. 
+
+The results from my analysis instead add ECM organization to the downregulated pathways, and have three other different pathways. Two of the remaining three of the downregulated pathways are also different, with the exception of neuronal systems. Both analyses here agree neuronal systems are downregulated. The discrepancies here are likely due to variances in how the data was filtered, the software versions used, or difference in the data included in each analysis. The paper had the complete dataset where they focused on specific genes and stages of cell differentiation, when the dataset used in this analysis was smaller.
+
+```{r, fig.width=15, fig.height=5, echo=FALSE}
+# Reactome enrichment 
+
+reactomePathways <- fgseaRes[grepl("^REACTOME_", pathway)]
+
+topReactomePathwaysUp <- reactomePathways[ES > 0][head(order(pval), n=4), pathway]
+topReactomePathwaysDown <- reactomePathways[ES < 0][head(order(pval), n=4), pathway]
+topPathways <- c(topReactomePathwaysUp, rev(topReactomePathwaysDown))
+
+react_pathways <- reactomePathways[reactomePathways$pathway %in% topPathways]
+
+x <- react_pathways$pathway # each bar
+y <- (sapply(react_pathways$leadingEdge, length) / react_pathways$size) * 100 # length of bar determined by DE percentage
+z <- react_pathways$pval
+
+plot_bar <- data.frame(pathway = x, percentDE = y, pval = z)
+ggplot(plot_bar, aes(x=pathway, y=percentDE, fill=pval)) + geom_col() + coord_flip() + scale_fill_gradient(low="red", high="blue") + theme_minimal()
+
+```
+
+```{r}
+sessionInfo()
+```
+
+Citations:
+1. https://www.bioinformatics.babraham.ac.uk/projects/fastqc/
+2. https://github.com/alexdobin/STAR/releases
+3. https://github.com/MultiQC/MultiQC/releases
+4. https://kim.bio.upenn.edu/software/verse_manual.html
+5. Love MI, Huber W, Anders S (2014). “Moderated estimation of fold change and dispersion for RNA-seq data with DESeq2.” Genome Biology, 15, 550. doi:10.1186/s13059-014-0550-8.
+6. Xie Z, Bailey A, Kuleshov MV, Clarke DJB., Evangelista JE, Jenkins SL, Lachmann A, Wojciechowicz ML, Kropiwnicki E, Jagodnik KM, Jeon M, & Ma’ayan A.
+Gene set knowledge discovery with Enrichr. Current Protocols, 1, e90. 2021. doi: 10.1002/cpz1.90
+7. Wickham H (2016). ggplot2: Elegant Graphics for Data Analysis. Springer-Verlag New York. ISBN 978-3-319-24277-4, https://ggplot2.tidyverse.org.
 
